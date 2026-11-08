@@ -1,0 +1,43 @@
+// Detection ID: DET-007
+// Name: Potential SharePoint or OneDrive Bulk Download
+// Platform: Microsoft Sentinel
+// Data source: OfficeActivity
+// Severity: Medium
+// MITRE ATT&CK: T1530 - Data from Cloud Storage
+// Purpose: Find users downloading an unusually large number of files from SharePoint or OneDrive.
+// Investigation: Validate the user, source IP, user agent, downloaded files, and business context.
+//                Review nearby sign-ins and sharing activity for signs of account compromise or data theft.
+// False positives: Bulk sync clients, migrations, backups, and legitimate user activity can generate
+//                  high download volumes. Tune the threshold and time window for your environment.
+// Limitations: Requires OfficeActivity audit data and the listed download operations. Thresholds
+//              may need adjustment for tenant size and normal synchronization behavior.
+// Reference: https://attack.mitre.org/techniques/T1530/
+// Reference: https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/officeactivity
+
+let Lookback = 1d;
+let DetectionWindow = 30m;
+let DownloadThreshold = 100;
+OfficeActivity
+| where TimeGenerated >= ago(Lookback)
+| where OfficeWorkload in~ ("SharePoint", "OneDrive")
+| where Operation in~ ("FileDownloaded", "FileSyncDownloadedFull")
+| where isnotempty(UserId) and isnotempty(ClientIP) and isnotempty(ObjectId)
+| summarize
+    DownloadEvents = count(),
+    UniqueFiles = dcount(ObjectId),
+    SampleFiles = make_set(ObjectId, 20),
+    Sites = make_set(Site_Url, 10),
+    UserAgents = make_set(UserAgent, 5)
+    by UserId, ClientIP, OfficeWorkload, TimeWindow = bin(TimeGenerated, DetectionWindow)
+| where UniqueFiles >= DownloadThreshold
+| project
+    TimeWindow,
+    UserId,
+    ClientIP,
+    OfficeWorkload,
+    DownloadEvents,
+    UniqueFiles,
+    Sites,
+    UserAgents,
+    SampleFiles
+| order by TimeWindow desc
