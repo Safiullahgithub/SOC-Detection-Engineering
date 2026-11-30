@@ -1,0 +1,40 @@
+// Detection ID: DET-008
+// Name: Suspicious Mailbox Forwarding Change
+// Platform: Microsoft Sentinel
+// Data source: OfficeActivity
+// Severity: High
+// MITRE ATT&CK: T1114.003 - Email Forwarding Rule
+// Purpose: Find Exchange audit events that create or modify mailbox forwarding or redirect settings.
+// Investigation: Validate the actor, mailbox, forwarding destination, source IP, and change approval.
+//                Review sign-ins and mailbox activity around the change; remove unauthorized forwarding.
+// False positives: Approved mail-flow changes, helpdesk actions, and legitimate inbox rules can trigger.
+//                  Confirm the destination and business need before suppressing alerts.
+// Limitations: Requires Exchange audit data in OfficeActivity and forwarding parameter details in
+//              Parameters. Validate the operation names and parameter fields in your tenant.
+// Reference: https://attack.mitre.org/techniques/T1114/003/
+// Reference: https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/officeactivity
+
+let Lookback = 1d;
+OfficeActivity
+| where TimeGenerated >= ago(Lookback)
+| where OfficeWorkload =~ "Exchange"
+| where Operation in~ (
+    "New-InboxRule",
+    "Set-InboxRule",
+    "UpdateInboxRules",
+    "Set-Mailbox"
+)
+| extend ParametersText = tostring(Parameters)
+| where ParametersText matches regex @"(?i)(ForwardTo|RedirectTo|ForwardAsAttachmentTo|ForwardingSmtpAddress|DeliverToMailboxAndForward)"
+| project
+    TimeGenerated,
+    Operation,
+    UserId,
+    MailboxOwnerUPN,
+    ClientIP,
+    UserAgent,
+    ResultStatus,
+    ObjectId,
+    Parameters = ParametersText,
+    OfficeWorkload
+| order by TimeGenerated desc
