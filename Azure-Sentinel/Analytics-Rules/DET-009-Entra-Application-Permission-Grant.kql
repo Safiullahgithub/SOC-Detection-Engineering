@@ -1,0 +1,57 @@
+// Detection ID: DET-009
+// Name: Entra Application Permission Grant
+// Platform: Microsoft Sentinel
+// Data source: AuditLogs
+// Severity: High
+// MITRE ATT&CK: T1098.003 - Additional Cloud Roles
+// Purpose: Find successful grants of delegated or application permissions to Entra applications.
+// Investigation: Validate the initiator, target application, granted permissions, source IP, and
+//                change approval. Review subsequent sign-ins and resource access by the application.
+// False positives: Approved application deployments and consent workflows can create legitimate
+//                  grants. Confirm the application owner and business need before suppressing alerts.
+// Limitations: Detects the listed permission grant operations in AuditLogs. Validate operation names
+//              and permission details in your tenant.
+// Reference: https://attack.mitre.org/techniques/T1098/003/
+// Reference: https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
+// Reference: https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/auditlogs
+
+AuditLogs
+| where TimeGenerated >= ago(1d)
+| where Category =~ "ApplicationManagement"
+| where OperationName in~ (
+    "Consent to application",
+    "Add delegated permission grant",
+    "Add app role assignment to service principal"
+)
+| where Result =~ "success"
+| extend InitiatingUser = tostring(InitiatedBy.user.userPrincipalName)
+| extend InitiatingApp = tostring(InitiatedBy.app.displayName)
+| extend InitiatingActor = coalesce(InitiatingUser, InitiatingApp, Identity)
+| extend InitiatingActorId = coalesce(
+    tostring(InitiatedBy.user.id),
+    tostring(InitiatedBy.app.servicePrincipalId)
+)
+| extend InitiatingIPAddress = coalesce(
+    tostring(InitiatedBy.user.ipAddress),
+    tostring(InitiatedBy.app.ipAddress)
+)
+| mv-expand TargetResource = TargetResources
+| extend
+    TargetResourceName = tostring(TargetResource.displayName),
+    TargetResourceType = tostring(TargetResource.type),
+    TargetResourceId = tostring(TargetResource.id),
+    PermissionChanges = tostring(TargetResource.modifiedProperties)
+| project
+    TimeGenerated,
+    OperationName,
+    InitiatingActor,
+    InitiatingActorId,
+    InitiatingIPAddress,
+    TargetResourceName,
+    TargetResourceType,
+    TargetResourceId,
+    PermissionChanges,
+    Result,
+    ResultDescription,
+    CorrelationId
+| order by TimeGenerated desc
